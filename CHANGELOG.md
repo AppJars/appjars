@@ -13,6 +13,25 @@ holds some capabilities back for a licensed installation. Installing a license l
 with no code changes. What free mode allows for each AppJar is listed in the
 [licensing documentation](https://docs.appjars.com/licensing/#free-mode-limits).
 
+## Activity Log 2.1.2 — 2026-12-16
+
+A patch release that improves the readability of the calendar in the extractor and remover editors.
+
+### Fixes
+
+- The **selected date** is now painted with the Lumo primary color, so its text is easy to read in
+  the light and dark themes.
+- **Dates covered by a timestamp filter** now use the Lumo primary text color, which gives them more
+  contrast in both themes.
+
+**Requires** Java 21, Spring Boot 4.x, and Vaadin 25.2 for the UI layer, and appjars-utils 2.0.3.
+The backend and service layers of an AppJar do not require Vaadin.
+
+[Release](https://github.com/AppJars/appjars/releases/tag/activity-log-2.1.2) ·
+[Getting started](https://docs.appjars.com/activity-log/getting-started/) ·
+[Documentation](https://docs.appjars.com/activity-log/overview/) ·
+[Pricing](https://www.appjars.com/catalog/activity-log/)
+
 ## User Profile 2.0.3 — 2026-11-19
 
 A patch release that tidies how the UI module is auto-configured.
