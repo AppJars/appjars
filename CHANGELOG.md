@@ -13,6 +13,243 @@ holds some capabilities back for a licensed installation. Installing a license l
 with no code changes. What free mode allows for each AppJar is listed in the
 [licensing documentation](https://docs.appjars.com/licensing/#free-mode-limits).
 
+## AI Support 2.4.0 — 2026-12-29
+
+A minor release, adding MCP servers, an embedded chat that knows the users of your site, a home
+page, greetings and actions for its bubble, and display names, with many refinements to the chat.
+
+### MCP servers
+
+- **Assistants can call the tools of remote MCP servers.** Add each server, with its Streamable HTTP
+  endpoint, in the new **MCP servers** view (`as/mcp-servers`), and choose which ones an assistant
+  calls in its **Tools & MCP servers** tab.
+- **Headers** can be set per server, for example for the API key of a third-party service, and
+  **Test** connects to the server and lists its tools, or says why it could not.
+- **Identify the user**, off by default, sends the server a short-lived signed token that names the
+  user the assistant is answering, so its tools can act on that user's behalf. It needs an EC P-256
+  key in `appjars.aisupport.mcp.signing-key`; the public key is served at `/api/mcp/jwks.json`.
+- The answer shows when the assistant is **using a tool** or consulting an external service.
+
+### Embedded chat: who it serves
+
+- **Identified users.** A site can open the chat as its own signed-in user, through an assertion
+  signed by the site's server. Their conversations follow them across browsers.
+- **Settings per audience.** Each web channel sets, separately for **Identified users** and
+  **Anonymous visitors**, whether they may chat, their message limits, the features they get and how
+  long their chats are kept. Empty limits take the value of the application properties.
+- **A conversation per record.** The `topic` attribute ties the chat to what the page shows, such as
+  an order or a ticket, and reopens its latest conversation when the user comes back.
+- **Mentions of people of the site.** Implement `SiteDirectory` to decide whom an identified user
+  may mention and bring into the chat.
+- The form of a web channel shows the **code to paste** into the site.
+
+### Embedded chat: how it looks and starts
+
+- **Home page.** The bubble can open on a home page with a greeting, the actions you choose and the
+  user's latest conversations. Declare a `HomePageBrand` bean to show your brand on it.
+- **Actions.** The bubble can offer up to five actions: open the chat, talk to a support person,
+  open a page, or tell the site through an `action` event.
+- **Greetings.** Users who have never written can be greeted once, with a short message next to the
+  bubble or with a welcome that opens the chat, from the assistant or from a person of your team.
+- **Inline and docked chat.** `presentation="inline"` lays the chat out inside the page and
+  `presentation="dock"` shows it in a side panel. The page controls both through `opened`, and the
+  user can resize them.
+- **Reply previews** show next to the closed bubble. A keyboard shortcut and the unread count in the
+  page's title are optional.
+
+### Chat experience
+
+- **Display names** replace usernames in messages, mentions, avatars, notifications and filters.
+  They come from your `AuthenticatedUserProvider`, from the site, or from the messaging channel, and
+  `UserProfileService` sets or corrects them.
+- **WhatsApp profile names** keep their spaces
+  ([#24](https://github.com/AppJars/appjars/issues/24)).
+- **The assistant can mention** the people taking part in the conversation, who are notified.
+- **Participants can leave** a chat from the bubble, and a web channel can let them turn its
+  assistant off and on.
+- The bubble opens larger, remembers its size and can go **full screen**. Messages that others send
+  in a row are grouped, and today's messages show only their time.
+- **Shift+Enter** adds a line break, and messages keep their line breaks. The up arrow in the empty
+  box brings back the last message sent.
+- A closed conversation shows a panel to **rate it** or start a new one.
+- **Accessibility**: named icon buttons, larger touch targets, better contrast in light and dark
+  themes, and support for reduced motion.
+
+### Tools
+
+- `DocumentImages.read` returns the images inside Word, Excel, PowerPoint, RTF and OpenDocument
+  files, so a tool can hand them to the model along with the text.
+
+### Fixes
+
+- **Upload limits**, both size and number of files, are enforced by AI Support itself, whatever
+  Vaadin version the application runs. A voice note counts as one of the files of its message.
+- **Attachments**: replacing a file with another of the same name keeps the new one, in the chat and
+  in the **Documents** view.
+- **Stopping an answer** also takes effect between the tools it calls.
+- An answer keeps the text the model writes **before calling a tool**, and messaging channels
+  deliver each answer once.
+- Messages sent while the assistant is answering are **answered in order**.
+- **Voice notes** recorded in any supported browser can be played from any point.
+- **Mentions** work in the chat embedded in another site.
+- **Avatars** show at most two initials.
+- The default **date and time patterns** are now `dd/MM/yy` and `hh:mm a`.
+
+### Upgrading
+
+**Database.** `ddl-auto=update` adds the new tables and columns. A database whose schema is managed
+otherwise needs them before 2.4.0 starts. On PostgreSQL, back up the database and run this script
+once:
+
+```sql
+BEGIN;
+
+-- Display names
+CREATE TABLE as_user_profile (
+  id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+  username varchar(255) NOT NULL UNIQUE,
+  display_name varchar(255)
+);
+
+-- MCP servers
+CREATE TABLE as_mcp_server (
+  id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+  name varchar(255) NOT NULL,
+  url varchar(2048) NOT NULL,
+  enabled boolean NOT NULL,
+  identify_user boolean
+);
+CREATE TABLE as_mcp_server_header (
+  server_id bigint NOT NULL REFERENCES as_mcp_server (id),
+  name varchar(255) NOT NULL,
+  value text,
+  PRIMARY KEY (server_id, name)
+);
+CREATE TABLE as_assistant_mcp_servers (
+  assistant_id bigint NOT NULL REFERENCES as_assistant (id),
+  mcp_server_id bigint NOT NULL REFERENCES as_mcp_server (id)
+);
+
+-- Topics and greetings
+ALTER TABLE as_session ADD COLUMN topic varchar(128);
+CREATE INDEX as_session_channel_user_topic_idx
+  ON as_session (channel_id, user_id, topic, last_public_activity);
+ALTER TABLE as_message
+  ADD COLUMN welcome_text text,
+  ADD COLUMN welcome_sender varchar(255),
+  ADD COLUMN welcome_sender_name varchar(255);
+CREATE TABLE as_web_greeting (
+  id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+  channel_id bigint NOT NULL,
+  username varchar(255) NOT NULL,
+  greeted_at timestamp(6) with time zone NOT NULL,
+  CONSTRAINT as_web_greeting_channel_user_uk UNIQUE (channel_id, username)
+);
+
+-- Web channels: sign-in, actions of the bubble, and the same settings for each audience
+ALTER TABLE as_channel_web
+  ADD COLUMN identity_issuer varchar(255),
+  ADD COLUMN identity_public_key varchar(1024),
+  ADD COLUMN identity_namespace varchar(16) UNIQUE;
+CREATE TABLE as_channel_web_action (
+  channel_id bigint NOT NULL REFERENCES as_channel_web (id),
+  position integer NOT NULL CHECK (position >= 0),
+  identified boolean NOT NULL,
+  action_id varchar(64) NOT NULL,
+  title_key varchar(255) NOT NULL,
+  subtitle_key varchar(255),
+  target varchar(255) NOT NULL,
+  url varchar(2048),
+  icon varchar(64),
+  PRIMARY KEY (channel_id, position)
+);
+DO $$
+DECLARE
+  audience text;
+  setting text;
+BEGIN
+  FOREACH audience IN ARRAY ARRAY['anonymous', 'identified'] LOOP
+    FOREACH setting IN ARRAY ARRAY[
+      'allowed boolean', 'attachments boolean', 'mentions boolean', 'session_filter boolean',
+      'chat_links boolean', 'assistant_switch boolean', 'reply_previews boolean',
+      'open_shortcut boolean', 'open_shortcut_keys varchar(64)', 'unread_in_title boolean',
+      'messages_per_minute integer', 'messages_per_hour integer',
+      'messages_per_address_per_hour integer', 'messages_per_day integer',
+      'purge_after_days integer', 'greeting varchar(255)', 'greeting_key varchar(255)',
+      'greeting_teaser_key varchar(255)', 'greeting_delay_seconds integer',
+      'greeting_duration_seconds integer', 'greeting_sender varchar(255)',
+      'greeting_sender_name varchar(255)', 'greeting_replier varchar(255)',
+      'launcher varchar(255)', 'home_title_key varchar(255)', 'home_subtitle_key varchar(255)',
+      'support_person varchar(255)', 'support_person_name varchar(255)'] LOOP
+      EXECUTE format('ALTER TABLE as_channel_web ADD COLUMN %s_%s', audience, setting);
+    END LOOP;
+  END LOOP;
+END $$;
+
+COMMIT;
+```
+
+Existing web channels keep serving anonymous visitors only, and existing assistants call no MCP
+server.
+
+**Access to the MCP servers view.** Like the other administration views, it opens for any signed-in
+user. Restrict it to administrators in your application's security configuration: whoever edits a
+server decides where its headers and the users' tokens are sent.
+
+**Reserved usernames.** Do not give your application's users names that start with `ext:`, or with a
+channel type and a colon, such as `whatsapp:`. New sessions of the messaging channels belong to the
+user's id on the platform (`whatsapp:<id>`) instead of the profile name. Existing sessions keep
+their owner.
+
+**Embedded chat.** Review these changes in behaviour:
+
+- The `limits.visitor-*` and `limits.address-per-hour` properties are now defaults that each web
+  channel can override. `limits.per-day` still caps all the embedded chats together.
+- The scheduled purge deletes the chats of anonymous visitors. Those of identified users are kept
+  unless their channel says otherwise.
+- Vaadin's loading bar no longer shows on the embedding page. Set
+  `appjars.aisupport.integrations.embedded-chat.loading-indicator=true` to bring it back.
+- Reply previews are on. Set
+  `appjars.aisupport.integrations.embedded-chat.features.reply-previews=false`, or turn them off in
+  the channel, to hide them.
+
+**Multipart uploads.** The servlet container reads a multipart request before the chat does, so set
+`spring.servlet.multipart.max-file-size` and `spring.servlet.multipart.max-request-size` in your
+application, or the multipart limits of the Vaadin servlet if it is not mapped to `/*`.
+
+**Custom assistant rules.** If you set `appjars.aisupport.assistant.rules-file`, add to your file
+how mentions work: "In the content, a mention is a code span with @ and the name of who it mentions.
+A request may start with a Participants section: mentioning one of them, exactly as listed, notifies
+them, and a mention of anybody else notifies nobody. Do not mention anybody on your own initiative."
+
+### API changes
+
+- `ChannelService` gains `countSessionsOfIdentityNamespace(String)` and
+  `deleteSessionsOfIdentityNamespace(String)`. Applications that implement the interface themselves
+  must implement them.
+- New services: `McpServerService` and `UserProfileService`. New extension points: `SiteDirectory`
+  and `HomePageBrand`.
+- `HelpRequestedEvent` is published as a Spring application event when a user asks a person for
+  help, so your application can tell them by email or any other means.
+- `UserDto` gains `displayName`, `AssistantDto` gains `mcpServers` and `SessionDto` gains `topic`.
+- The previous all-arguments constructors of `UserDto`, `AssistantDto`, `SessionDto`, `MessageDto`,
+  `WebChannelDto`, `AssistantFilter` and `SessionFilter`, and the previous constructor of
+  `AssistantView`, are deprecated for removal. Use the builders of the DTOs and filters.
+
+### License
+
+This version is distributed under [version 2 of the AppJars Software License
+Agreement](https://www.appjars.com/legal/license/v2/), in which Flowing Code S.A. is the licensor.
+Earlier versions keep the agreement they were released with.
+
+**Requires** Java 21, Spring Boot 4.x, and Vaadin 25.2 for the UI layer, and appjars-utils 2.1.1.
+The backend and service layers of an AppJar do not require Vaadin.
+
+[Release](https://github.com/AppJars/appjars/releases/tag/ai-support-2.4.0) ·
+[Getting started](https://docs.appjars.com/ai-support/getting-started/) ·
+[Documentation](https://docs.appjars.com/ai-support/overview/) ·
+[Pricing](https://www.appjars.com/catalog/ai-support/)
+
 ## Activity Log 2.1.2 — 2026-12-16
 
 A patch release that improves the readability of the calendar in the extractor and remover editors.
